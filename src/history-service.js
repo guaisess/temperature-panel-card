@@ -1,6 +1,6 @@
 /**
  * Servicio de histórico: consulta la API WebSocket de HA y cachea los resultados.
- * Versión: 2026.11.1
+ * Versión: 2026.12.2
  */
 class HistoryService {
   constructor() {
@@ -21,6 +21,33 @@ class HistoryService {
 
     const end = new Date();
     const start = new Date(end.getTime() - hours * 3600000);
+    let points = [];
+    if (hours >= TPC_CONFIG.statisticsFromHours) {
+      // Si no hay estadísticas (sensor sin state_class) o fallan, se usa el histórico
+      points = await this._statistics(hass, entityId, start, end).catch(() => []);
+    }
+    if (!points.length) points = await this._changes(hass, entityId, start, end);
+    this._cache.set(key, { time: Date.now(), points });
+    return points;
+  }
+
+  /** Estadísticas por hora del recorder: puntos [{t, v, min, max}]. */
+  async _statistics(hass, entityId, start, end) {
+    const res = await hass.callWS({
+      type: 'recorder/statistics_during_period',
+      start_time: start.toISOString(),
+      end_time: end.toISOString(),
+      statistic_ids: [entityId],
+      period: 'hour',
+      types: ['mean', 'min', 'max'],
+    });
+    return ((res && res[entityId]) || [])
+      .filter((r) => typeof r.mean === 'number')
+      .map((r) => ({ t: (r.start + r.end) / 2, v: r.mean, min: r.min, max: r.max }));
+  }
+
+  /** Todos los cambios de estado del periodo: puntos [{t, v}]. */
+  async _changes(hass, entityId, start, end) {
     const res = await hass.callWS({
       type: 'history/history_during_period',
       start_time: start.toISOString(),
@@ -39,7 +66,6 @@ class HistoryService {
       const t = typeof raw === 'number' ? raw * 1000 : Date.parse(raw);
       if (!isNaN(v) && !isNaN(t)) points.push({ t, v });
     }
-    this._cache.set(key, { time: Date.now(), points });
     return points;
   }
 }

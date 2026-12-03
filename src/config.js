@@ -1,10 +1,10 @@
 /**
  * Configuración central de la tarjeta (sin valores hardcodeados en el resto del código).
- * Versión: 2026.12.1
+ * Versión: 2026.12.2
  */
 const TPC_CONFIG = {
   // Versión de la tarjeta (formato AAAA.MM.V)
-  version: '2026.12.1',
+  version: '2026.12.2',
   // Nombre de los elementos personalizados
   cardTag: 'temperature-panel-card',
   editorTag: 'temperature-panel-card-editor',
@@ -41,6 +41,15 @@ const TPC_CONFIG = {
     { temp: 24, color: '#f59e0b' },
     { temp: 28, color: '#ef4444' },
   ],
+
+  // Unidad que obliga a convertir los umbrales por defecto
+  fahrenheitUnit: '°F',
+
+  // Intervalo mínimo de recarga del histórico (minutos)
+  minRefreshMinutes: 1,
+
+  // A partir de estas horas se piden estadísticas por hora en lugar de todos los cambios
+  statisticsFromHours: 96,
 
   // Parámetros técnicos de la gráfica
   chart: {

@@ -1,6 +1,6 @@
 /**
  * Utilidades estadísticas y de reducción de series.
- * Versión: 2026.11.1
+ * Versión: 2026.12.2
  */
 class Stats {
   /** Devuelve {min,max} de una serie, o null si está vacía. */
@@ -9,8 +9,11 @@ class Stats {
     let min = Infinity;
     let max = -Infinity;
     for (const p of points) {
-      if (p.v < min) min = p.v;
-      if (p.v > max) max = p.v;
+      // Los puntos de estadísticas traen sus propios extremos; el resto solo el valor
+      const lo = p.min ?? p.v;
+      const hi = p.max ?? p.v;
+      if (lo < min) min = lo;
+      if (hi > max) max = hi;
     }
     return { min, max };
   }
@@ -27,6 +30,9 @@ class Stats {
       buckets[i].t += p.t;
       buckets[i].c++;
     }
-    return buckets.filter((b) => b.c).map((b) => ({ t: b.t / b.c, v: b.s / b.c }));
+    const out = buckets.filter((b) => b.c).map((b) => ({ t: b.t / b.c, v: b.s / b.c }));
+    // El último punto es el dato real, para que el punto actual no quede promediado
+    out[out.length - 1] = points[points.length - 1];
+    return out;
   }
 }

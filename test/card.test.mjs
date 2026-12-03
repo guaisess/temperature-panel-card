@@ -1,5 +1,5 @@
-// Prueba del redibujado selectivo de la tarjeta (sobre el dist compilado, con HTMLElement simulado).
-// Versión: 2026.12.1
+// Pruebas de la tarjeta (sobre el dist compilado, con HTMLElement simulado).
+// Versión: 2026.12.2
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -68,4 +68,102 @@ test('colores RGB desde YAML y textos escapados', () => {
   card.hass = { language: 'es', states: { 'sensor.t': { state: '20', attributes: {} }, 'sensor.h': { state: '50', attributes: {} } } };
   assert.match(card.shadowRoot.innerHTML, /color:#38bdf8/);
   assert.doesNotMatch(card.shadowRoot.innerHTML, /<img/);
+});
+
+const Card = registro['temperature-panel-card'];
+const espera = () => new Promise((r) => setImmediate(r));
+const ahora = () => Date.now() / 1000;
+const estados = (v = '20', attributes = {}) => ({ 'sensor.a': { state: v, attributes }, 'sensor.b': { state: '5', attributes: {} } });
+const fila = (s, hace) => ({ s, lu: ahora() - hace });
+/** Crea una tarjeta, le entrega un hass y espera al histórico. */
+async function montar(config, callWS, states = estados()) {
+  const card = new Card();
+  card.setConfig({ entity: 'sensor.a', ...config });
+  card.hass = { language: 'es', states, callWS };
+  await espera();
+  return card;
+}
+
+test('descarta el histórico de una configuración anterior', async () => {
+  const pendientes = [];
+  const card = new Card();
+  card.setConfig({ entity: 'sensor.a' });
+  const hass = { language: 'es', states: estados(), callWS: (m) => new Promise((r) => pendientes.push([m.entity_ids[0], r])) };
+  card.hass = hass;
+  card.setConfig({ entity: 'sensor.b' });
+  pendientes[0][1]({ 'sensor.a': [fila('99', 60)] });
+  await espera();
+  assert.equal(pendientes[1][0], 'sensor.b');
+  pendientes[1][1]({ 'sensor.b': [fila('4', 60)] });
+  await espera();
+  assert.deepEqual(card._points.map((p) => p.v), [4]);
+});
+
+test('un solo punto pinta gráfica y un fallo posterior no la borra', async () => {
+  let falla = false;
+  const callWS = async () => { if (falla) throw new Error('red'); return { 'sensor.a': [fila('20', 86400)] }; };
+  const card = await montar({}, callWS);
+  assert.match(card.shadowRoot.innerHTML, /<svg/);
+  falla = true;
+  card._lastFetch = 0;
+  card._history._cache.clear();
+  card.hass = card._hass;
+  await espera();
+  assert.match(card.shadowRoot.innerHTML, /<svg/);
+});
+
+test('lee formatos alternativos y filtra estados no numéricos', async () => {
+  const rows = [{ state: '1', last_updated: '2026-01-01T00:00:00Z' }, { s: 'unavailable', lu: 5 }, { s: '2', lc: 10 }];
+  const card = await montar({}, async () => ({ 'sensor.a': rows }));
+  assert.deepEqual(card._points, [{ t: Date.parse('2026-01-01T00:00:00Z'), v: 1 }, { t: 10000, v: 2 }]);
+});
+
+test('periodos largos usan estadísticas y, si no hay, el histórico', async () => {
+  const tipos = [];
+  const con = await montar({ hours: 720 }, async (m) => {
+    tipos.push(m.type);
+    return { 'sensor.a': [{ start: 0, end: 3600000, mean: 10, min: 2, max: 33 }] };
+  });
+  assert.deepEqual(tipos, ['recorder/statistics_during_period']);
+  assert.match(con.shadowRoot.innerHTML, /33,0°/);
+  assert.match(con.shadowRoot.innerHTML, /2,0°/);
+  for (const sinDatos of [async () => ({}), async () => { throw new Error('sin recorder'); }]) {
+    const card = await montar({ hours: 720 }, async (m) => (m.type.startsWith('recorder') ? sinDatos() : { 'sensor.a': [fila('7', 60)] }));
+    assert.deepEqual(card._points.map((p) => p.v), [7]);
+  }
+});
+
+test('el punto actual y el color coinciden con el valor actual tras reducir', async () => {
+  const rows = Array.from({ length: 1440 }, (_, i) => fila('10', 86400 - i * 59.9));
+  const card = await montar({}, async () => ({ 'sensor.a': rows }), estados('30'));
+  // El máximo de la escala es el valor actual: el punto queda en el margen superior
+  assert.match(card.shadowRoot.innerHTML, /class="dot" style="top:6%;background:#ef4444/);
+});
+
+test('valores vacíos o raros no rompen la tarjeta', async () => {
+  let n = 0;
+  const card = await montar({ color_stops: [], info_width: undefined, graph_height: '', refresh_minutes: 0 }, async () => { n++; return {}; });
+  for (let i = 0; i < 5; i++) { card.hass = { ...card._hass }; await espera(); }
+  assert.equal(n, 1);
+  assert.match(card.shadowRoot.innerHTML, /--tpc-info-w:110px/);
+  assert.match(card.shadowRoot.innerHTML, /min-height:70px/);
+});
+
+test('colores con nombre: la tarjeta los rechaza en color_stops y el editor no los estropea', () => {
+  const cfg = { entity: 'sensor.a', color_stops: [{ temp: 1, color: 'red' }], humidity_color: 'blue' };
+  assert.throws(() => new Card().setConfig(cfg), /red/);
+  const editor = new registro['temperature-panel-card-editor']();
+  editor._config = cfg;
+  assert.deepEqual(editor._fromForm({ ...editor._toForm(cfg), name: 'x' }), { ...cfg, name: 'x' });
+});
+
+test('sensores en °F: umbrales por defecto convertidos, también en el editor', async () => {
+  const f = estados('68', { unit_of_measurement: '°F' });
+  const card = await montar({ show_graph: false }, null, f);
+  assert.match(card.shadowRoot.innerHTML, /class="temp" style="color:rgb\(34,197,94\)/);
+  const editor = new registro['temperature-panel-card-editor']();
+  editor._config = { entity: 'sensor.a' };
+  editor._hass = { states: f };
+  assert.equal(editor._toForm(editor._config).temp_2, 68);
+  assert.deepEqual(editor._fromForm(editor._toForm(editor._config)), { entity: 'sensor.a' });
 });

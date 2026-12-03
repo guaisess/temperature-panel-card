@@ -3,7 +3,7 @@ const tpcEsc = (v) => String(v).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0
 
 /**
  * Tarjeta principal: lee configuración y estados, pide histórico y pinta el resultado.
- * Versión: 2026.12.1
+ * Versión: 2026.12.2
  */
 class TemperaturePanelCard extends HTMLElement {
   static getConfigElement() { return document.createElement(TPC_CONFIG.editorTag); }
@@ -28,8 +28,14 @@ class TemperaturePanelCard extends HTMLElement {
   /** Valida y combina la configuración con los valores por defecto. */
   setConfig(config) {
     if (!config || !config.entity) throw new Error(tpcT(this._hass, 'entity_required'));
-    this._config = { ...TPC_CONFIG.defaults, ...config };
-    this._scale = new ColorScale(config.color_stops || TPC_CONFIG.colorStops);
+    // Los campos vacíos (p. ej. borrados en el editor) toman el valor por defecto
+    const set = Object.fromEntries(Object.entries(config).filter(([, v]) => v !== undefined && v !== null && v !== ''));
+    const stops = set.color_stops && set.color_stops.length ? set.color_stops : null;
+    const bad = stops && stops.find((s) => !ColorScale.isHex(s.color));
+    if (bad) throw new Error(`${tpcT(this._hass, 'bad_color')}: ${bad.color}`);
+    this._config = { ...TPC_CONFIG.defaults, ...set };
+    this._config.refresh_minutes = Math.max(TPC_CONFIG.minRefreshMinutes, Number(this._config.refresh_minutes) || 0);
+    this._stops = stops;
     this._points = null;
     this._lastFetch = 0;
     this._render();
@@ -58,13 +64,17 @@ class TemperaturePanelCard extends HTMLElement {
     if (!c || !c.show_graph || this._loading) return;
     if (this._points && Date.now() - this._lastFetch < c.refresh_minutes * 60000) return;
     this._loading = true;
+    let points;
     try {
-      this._points = await this._history.get(this._hass, c.entity, c.hours, c.refresh_minutes);
+      points = await this._history.get(this._hass, c.entity, c.hours, c.refresh_minutes);
     } catch (e) {
-      this._points = [];
+      points = this._points || []; // un fallo no borra los datos que ya había
     }
-    this._lastFetch = Date.now();
     this._loading = false;
+    // La configuración cambió mientras se esperaba: la respuesta ya no vale
+    if (c !== this._config) return this._maybeFetch();
+    this._points = points;
+    this._lastFetch = Date.now();
     this._render();
   }
 
@@ -107,7 +117,8 @@ class TemperaturePanelCard extends HTMLElement {
     const name = c.name || st.attributes.friendly_name || c.entity;
     const off = isNaN(cur);
     const stateTxt = st.state === 'unavailable' ? tpcT(h, 'state_unavailable') : st.state === 'unknown' ? tpcT(h, 'state_unknown') : st.state;
-    const color = isNaN(cur) ? 'var(--primary-text-color)' : this._scale.colorAt(cur);
+    const scale = new ColorScale(this._stops || ColorScale.defaultStops(unit));
+    const color = isNaN(cur) ? 'var(--primary-text-color)' : scale.colorAt(cur);
     const meta = this._metaBase();
     const range = [];
 
@@ -115,14 +126,14 @@ class TemperaturePanelCard extends HTMLElement {
     const pts = this._points;
     if (c.show_graph) {
       chart = `<div class="chart" style="min-height:${c.graph_height}px"></div>`;
-      if (pts && pts.length > 1) {
-        const all = isNaN(cur) ? pts : [...pts, { t: Date.now(), v: cur }];
+      const all = !pts || isNaN(cur) ? pts || [] : [...pts, { t: Date.now(), v: cur }];
+      if (all.length > 1) {
         const mm = Stats.minMax(all);
         if (c.show_minmax) {
           range.push(`<span title="${tpcT(h, 'max')}"><ha-icon icon="mdi:arrow-up"></ha-icon>${this._fmt(mm.max, c.decimals)}°</span>`);
           range.push(`<span title="${tpcT(h, 'min')}"><ha-icon icon="mdi:arrow-down"></ha-icon>${this._fmt(mm.min, c.decimals)}°</span>`);
         }
-        const r = new SparklineChart(this._scale, c).render(all, this._uid);
+        const r = new SparklineChart(scale, c).render(all, this._uid);
         const dot = c.show_current_dot && !off ? `<div class="dot" style="top:${r.lastY}%;background:${color}"></div>` : '';
         chart = `<div class="chart${off ? ' off' : ''}" style="min-height:${c.graph_height}px">${r.svg}${dot}</div>`;
       }

@@ -1,6 +1,6 @@
 /**
  * Editor visual de la tarjeta (basado en ha-form).
- * Versión: 2026.12.1
+ * Versión: 2026.12.2
  */
 class TemperaturePanelCardEditor extends HTMLElement {
   setConfig(config) { this._config = config; this._draw(); }
@@ -8,7 +8,13 @@ class TemperaturePanelCardEditor extends HTMLElement {
 
   /** Umbrales que edita el formulario: todos los configurados o, si no hay, los de por defecto. */
   _stops(config) {
-    return config.color_stops && config.color_stops.length ? config.color_stops : TPC_CONFIG.colorStops;
+    return config.color_stops && config.color_stops.length ? config.color_stops : this._defaultStops(config);
+  }
+
+  /** Umbrales por defecto según la unidad del sensor elegido. */
+  _defaultStops(config) {
+    const st = this._hass && this._hass.states[config.entity];
+    return ColorScale.defaultStops(st && st.attributes.unit_of_measurement);
   }
 
   /** Esquema del formulario (los colores van en una sección desplegable). */
@@ -54,13 +60,17 @@ class TemperaturePanelCardEditor extends HTMLElement {
     const data = { ...TPC_CONFIG.defaults, ...config };
     this._stops(config).forEach((s, i) => {
       data[`temp_${i}`] = s.temp;
-      const hex = ColorScale.toHex(s.color);
-      data[`color_${i}`] = ColorScale._rgb(hex);
+      data[`color_${i}`] = this._toPicker(s.color);
     });
-    data.humidity_color = ColorScale._rgb(ColorScale.toHex(data.humidity_color));
-    data.battery_color = ColorScale._rgb(ColorScale.toHex(data.battery_color));
+    data.humidity_color = this._toPicker(data.humidity_color);
+    data.battery_color = this._toPicker(data.battery_color);
     delete data.color_stops;
     return data;
+  }
+
+  /** Color para el selector RGB; los que no son hex ni RGB (p. ej. con nombre) quedan vacíos. */
+  _toPicker(c) {
+    return ColorScale.isHex(c) ? ColorScale._rgb(ColorScale.toHex(c)) : undefined;
   }
 
   /** Convierte los campos planos del formulario de nuevo a configuración, sin añadir valores por defecto. */
@@ -78,9 +88,12 @@ class TemperaturePanelCardEditor extends HTMLElement {
         color: ColorScale.toHex(color || s.color),
       };
     });
-    ['humidity_color', 'battery_color'].forEach((k) => { if (out[k]) out[k] = ColorScale.toHex(out[k]); });
+    ['humidity_color', 'battery_color'].forEach((k) => {
+      if (out[k]) out[k] = ColorScale.toHex(out[k]);
+      else if (k in orig) out[k] = orig[k];
+    });
     Object.entries(TPC_CONFIG.defaults).forEach(([k, v]) => { if (!(k in orig) && out[k] === v) delete out[k]; });
-    if (orig.color_stops || JSON.stringify(stops) !== JSON.stringify(TPC_CONFIG.colorStops)) out.color_stops = stops;
+    if (orig.color_stops || JSON.stringify(stops) !== JSON.stringify(this._defaultStops(orig))) out.color_stops = stops;
     return out;
   }
 

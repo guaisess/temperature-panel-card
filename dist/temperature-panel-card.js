@@ -1,11 +1,11 @@
 (() => {
 /**
  * Configuración central de la tarjeta (sin valores hardcodeados en el resto del código).
- * Versión: 2026.12.1
+ * Versión: 2026.12.2
  */
 const TPC_CONFIG = {
   // Versión de la tarjeta (formato AAAA.MM.V)
-  version: '2026.12.1',
+  version: '2026.12.2',
   // Nombre de los elementos personalizados
   cardTag: 'temperature-panel-card',
   editorTag: 'temperature-panel-card-editor',
@@ -43,6 +43,15 @@ const TPC_CONFIG = {
     { temp: 28, color: '#ef4444' },
   ],
 
+  // Unidad que obliga a convertir los umbrales por defecto
+  fahrenheitUnit: '°F',
+
+  // Intervalo mínimo de recarga del histórico (minutos)
+  minRefreshMinutes: 1,
+
+  // A partir de estas horas se piden estadísticas por hora en lugar de todos los cambios
+  statisticsFromHours: 96,
+
   // Parámetros técnicos de la gráfica
   chart: {
     viewWidth: 300,  // ancho lógico del SVG
@@ -56,7 +65,7 @@ const TPC_CONFIG = {
 
 /**
  * Textos traducibles (es / en).
- * Versión: 2026.11.6
+ * Versión: 2026.12.2
  */
 const TPC_TEXTS = {
   es: {
@@ -67,6 +76,7 @@ const TPC_TEXTS = {
     colors: 'Colores de la gráfica', temp: 'Temp. (°)', color: 'Color',
     state_unavailable: 'No disponible', state_unknown: 'Desconocido', meta_colors: 'Colorear iconos de humedad/batería', humidity_color: 'Color humedad', battery_color: 'Color batería', area_fade: 'Desvanecer relleno de la gráfica', max: 'Máx', min: 'Mín', no_entity: 'Entidad no disponible',
     entity_required: 'Debes indicar la entidad de temperatura (entity)',
+    bad_color: 'Color no válido en color_stops (usa #rrggbb o [r,g,b])',
   },
   en: {
     entity: 'Temperature entity', humidity: 'Humidity entity', battery: 'Battery entity',
@@ -76,6 +86,7 @@ const TPC_TEXTS = {
     colors: 'Graph colors', temp: 'Temp (°)', color: 'Color',
     state_unavailable: 'Unavailable', state_unknown: 'Unknown', meta_colors: 'Color humidity/battery icons', humidity_color: 'Humidity color', battery_color: 'Battery color', area_fade: 'Fade graph fill', max: 'Max', min: 'Min', no_entity: 'Entity unavailable',
     entity_required: 'You must set the temperature entity (entity)',
+    bad_color: 'Invalid color in color_stops (use #rrggbb or [r,g,b])',
   },
 };
 
@@ -88,7 +99,7 @@ function tpcT(hass, key) {
 
 /**
  * Escala de color por temperatura con interpolación lineal entre umbrales.
- * Versión: 2026.11.2
+ * Versión: 2026.12.2
  */
 class ColorScale {
   /** @param {Array<{temp:number,color:string}>} stops umbrales (color hex #rrggbb) */
@@ -104,6 +115,15 @@ class ColorScale {
     let h = String(c).trim();
     if (/^#[0-9a-f]{3}$/i.test(h)) h = '#' + [...h.slice(1)].map((x) => x + x).join('');
     return h;
+  }
+
+  /** Indica si el color (hex o RGB) se puede normalizar a #rrggbb. */
+  static isHex(c) { return /^#[0-9a-f]{6}$/i.test(ColorScale.toHex(c)); }
+
+  /** Umbrales por defecto en la unidad del sensor. */
+  static defaultStops(unit) {
+    if (unit !== TPC_CONFIG.fahrenheitUnit) return TPC_CONFIG.colorStops;
+    return TPC_CONFIG.colorStops.map((s) => ({ temp: s.temp * 1.8 + 32, color: s.color }));
   }
 
   /** Convierte #rrggbb a [r,g,b]. */
@@ -132,7 +152,7 @@ class ColorScale {
 
 /**
  * Servicio de histórico: consulta la API WebSocket de HA y cachea los resultados.
- * Versión: 2026.11.1
+ * Versión: 2026.12.2
  */
 class HistoryService {
   constructor() {
@@ -153,6 +173,33 @@ class HistoryService {
 
     const end = new Date();
     const start = new Date(end.getTime() - hours * 3600000);
+    let points = [];
+    if (hours >= TPC_CONFIG.statisticsFromHours) {
+      // Si no hay estadísticas (sensor sin state_class) o fallan, se usa el histórico
+      points = await this._statistics(hass, entityId, start, end).catch(() => []);
+    }
+    if (!points.length) points = await this._changes(hass, entityId, start, end);
+    this._cache.set(key, { time: Date.now(), points });
+    return points;
+  }
+
+  /** Estadísticas por hora del recorder: puntos [{t, v, min, max}]. */
+  async _statistics(hass, entityId, start, end) {
+    const res = await hass.callWS({
+      type: 'recorder/statistics_during_period',
+      start_time: start.toISOString(),
+      end_time: end.toISOString(),
+      statistic_ids: [entityId],
+      period: 'hour',
+      types: ['mean', 'min', 'max'],
+    });
+    return ((res && res[entityId]) || [])
+      .filter((r) => typeof r.mean === 'number')
+      .map((r) => ({ t: (r.start + r.end) / 2, v: r.mean, min: r.min, max: r.max }));
+  }
+
+  /** Todos los cambios de estado del periodo: puntos [{t, v}]. */
+  async _changes(hass, entityId, start, end) {
     const res = await hass.callWS({
       type: 'history/history_during_period',
       start_time: start.toISOString(),
@@ -171,14 +218,13 @@ class HistoryService {
       const t = typeof raw === 'number' ? raw * 1000 : Date.parse(raw);
       if (!isNaN(v) && !isNaN(t)) points.push({ t, v });
     }
-    this._cache.set(key, { time: Date.now(), points });
     return points;
   }
 }
 
 /**
  * Utilidades estadísticas y de reducción de series.
- * Versión: 2026.11.1
+ * Versión: 2026.12.2
  */
 class Stats {
   /** Devuelve {min,max} de una serie, o null si está vacía. */
@@ -187,8 +233,11 @@ class Stats {
     let min = Infinity;
     let max = -Infinity;
     for (const p of points) {
-      if (p.v < min) min = p.v;
-      if (p.v > max) max = p.v;
+      // Los puntos de estadísticas traen sus propios extremos; el resto solo el valor
+      const lo = p.min ?? p.v;
+      const hi = p.max ?? p.v;
+      if (lo < min) min = lo;
+      if (hi > max) max = hi;
     }
     return { min, max };
   }
@@ -205,7 +254,10 @@ class Stats {
       buckets[i].t += p.t;
       buckets[i].c++;
     }
-    return buckets.filter((b) => b.c).map((b) => ({ t: b.t / b.c, v: b.s / b.c }));
+    const out = buckets.filter((b) => b.c).map((b) => ({ t: b.t / b.c, v: b.s / b.c }));
+    // El último punto es el dato real, para que el punto actual no quede promediado
+    out[out.length - 1] = points[points.length - 1];
+    return out;
   }
 }
 
@@ -312,7 +364,7 @@ const tpcEsc = (v) => String(v).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0
 
 /**
  * Tarjeta principal: lee configuración y estados, pide histórico y pinta el resultado.
- * Versión: 2026.12.1
+ * Versión: 2026.12.2
  */
 class TemperaturePanelCard extends HTMLElement {
   static getConfigElement() { return document.createElement(TPC_CONFIG.editorTag); }
@@ -337,8 +389,14 @@ class TemperaturePanelCard extends HTMLElement {
   /** Valida y combina la configuración con los valores por defecto. */
   setConfig(config) {
     if (!config || !config.entity) throw new Error(tpcT(this._hass, 'entity_required'));
-    this._config = { ...TPC_CONFIG.defaults, ...config };
-    this._scale = new ColorScale(config.color_stops || TPC_CONFIG.colorStops);
+    // Los campos vacíos (p. ej. borrados en el editor) toman el valor por defecto
+    const set = Object.fromEntries(Object.entries(config).filter(([, v]) => v !== undefined && v !== null && v !== ''));
+    const stops = set.color_stops && set.color_stops.length ? set.color_stops : null;
+    const bad = stops && stops.find((s) => !ColorScale.isHex(s.color));
+    if (bad) throw new Error(`${tpcT(this._hass, 'bad_color')}: ${bad.color}`);
+    this._config = { ...TPC_CONFIG.defaults, ...set };
+    this._config.refresh_minutes = Math.max(TPC_CONFIG.minRefreshMinutes, Number(this._config.refresh_minutes) || 0);
+    this._stops = stops;
     this._points = null;
     this._lastFetch = 0;
     this._render();
@@ -367,13 +425,17 @@ class TemperaturePanelCard extends HTMLElement {
     if (!c || !c.show_graph || this._loading) return;
     if (this._points && Date.now() - this._lastFetch < c.refresh_minutes * 60000) return;
     this._loading = true;
+    let points;
     try {
-      this._points = await this._history.get(this._hass, c.entity, c.hours, c.refresh_minutes);
+      points = await this._history.get(this._hass, c.entity, c.hours, c.refresh_minutes);
     } catch (e) {
-      this._points = [];
+      points = this._points || []; // un fallo no borra los datos que ya había
     }
-    this._lastFetch = Date.now();
     this._loading = false;
+    // La configuración cambió mientras se esperaba: la respuesta ya no vale
+    if (c !== this._config) return this._maybeFetch();
+    this._points = points;
+    this._lastFetch = Date.now();
     this._render();
   }
 
@@ -416,7 +478,8 @@ class TemperaturePanelCard extends HTMLElement {
     const name = c.name || st.attributes.friendly_name || c.entity;
     const off = isNaN(cur);
     const stateTxt = st.state === 'unavailable' ? tpcT(h, 'state_unavailable') : st.state === 'unknown' ? tpcT(h, 'state_unknown') : st.state;
-    const color = isNaN(cur) ? 'var(--primary-text-color)' : this._scale.colorAt(cur);
+    const scale = new ColorScale(this._stops || ColorScale.defaultStops(unit));
+    const color = isNaN(cur) ? 'var(--primary-text-color)' : scale.colorAt(cur);
     const meta = this._metaBase();
     const range = [];
 
@@ -424,14 +487,14 @@ class TemperaturePanelCard extends HTMLElement {
     const pts = this._points;
     if (c.show_graph) {
       chart = `<div class="chart" style="min-height:${c.graph_height}px"></div>`;
-      if (pts && pts.length > 1) {
-        const all = isNaN(cur) ? pts : [...pts, { t: Date.now(), v: cur }];
+      const all = !pts || isNaN(cur) ? pts || [] : [...pts, { t: Date.now(), v: cur }];
+      if (all.length > 1) {
         const mm = Stats.minMax(all);
         if (c.show_minmax) {
           range.push(`<span title="${tpcT(h, 'max')}"><ha-icon icon="mdi:arrow-up"></ha-icon>${this._fmt(mm.max, c.decimals)}°</span>`);
           range.push(`<span title="${tpcT(h, 'min')}"><ha-icon icon="mdi:arrow-down"></ha-icon>${this._fmt(mm.min, c.decimals)}°</span>`);
         }
-        const r = new SparklineChart(this._scale, c).render(all, this._uid);
+        const r = new SparklineChart(scale, c).render(all, this._uid);
         const dot = c.show_current_dot && !off ? `<div class="dot" style="top:${r.lastY}%;background:${color}"></div>` : '';
         chart = `<div class="chart${off ? ' off' : ''}" style="min-height:${c.graph_height}px">${r.svg}${dot}</div>`;
       }
@@ -453,7 +516,7 @@ class TemperaturePanelCard extends HTMLElement {
 
 /**
  * Editor visual de la tarjeta (basado en ha-form).
- * Versión: 2026.12.1
+ * Versión: 2026.12.2
  */
 class TemperaturePanelCardEditor extends HTMLElement {
   setConfig(config) { this._config = config; this._draw(); }
@@ -461,7 +524,13 @@ class TemperaturePanelCardEditor extends HTMLElement {
 
   /** Umbrales que edita el formulario: todos los configurados o, si no hay, los de por defecto. */
   _stops(config) {
-    return config.color_stops && config.color_stops.length ? config.color_stops : TPC_CONFIG.colorStops;
+    return config.color_stops && config.color_stops.length ? config.color_stops : this._defaultStops(config);
+  }
+
+  /** Umbrales por defecto según la unidad del sensor elegido. */
+  _defaultStops(config) {
+    const st = this._hass && this._hass.states[config.entity];
+    return ColorScale.defaultStops(st && st.attributes.unit_of_measurement);
   }
 
   /** Esquema del formulario (los colores van en una sección desplegable). */
@@ -507,13 +576,17 @@ class TemperaturePanelCardEditor extends HTMLElement {
     const data = { ...TPC_CONFIG.defaults, ...config };
     this._stops(config).forEach((s, i) => {
       data[`temp_${i}`] = s.temp;
-      const hex = ColorScale.toHex(s.color);
-      data[`color_${i}`] = ColorScale._rgb(hex);
+      data[`color_${i}`] = this._toPicker(s.color);
     });
-    data.humidity_color = ColorScale._rgb(ColorScale.toHex(data.humidity_color));
-    data.battery_color = ColorScale._rgb(ColorScale.toHex(data.battery_color));
+    data.humidity_color = this._toPicker(data.humidity_color);
+    data.battery_color = this._toPicker(data.battery_color);
     delete data.color_stops;
     return data;
+  }
+
+  /** Color para el selector RGB; los que no son hex ni RGB (p. ej. con nombre) quedan vacíos. */
+  _toPicker(c) {
+    return ColorScale.isHex(c) ? ColorScale._rgb(ColorScale.toHex(c)) : undefined;
   }
 
   /** Convierte los campos planos del formulario de nuevo a configuración, sin añadir valores por defecto. */
@@ -531,9 +604,12 @@ class TemperaturePanelCardEditor extends HTMLElement {
         color: ColorScale.toHex(color || s.color),
       };
     });
-    ['humidity_color', 'battery_color'].forEach((k) => { if (out[k]) out[k] = ColorScale.toHex(out[k]); });
+    ['humidity_color', 'battery_color'].forEach((k) => {
+      if (out[k]) out[k] = ColorScale.toHex(out[k]);
+      else if (k in orig) out[k] = orig[k];
+    });
     Object.entries(TPC_CONFIG.defaults).forEach(([k, v]) => { if (!(k in orig) && out[k] === v) delete out[k]; });
-    if (orig.color_stops || JSON.stringify(stops) !== JSON.stringify(TPC_CONFIG.colorStops)) out.color_stops = stops;
+    if (orig.color_stops || JSON.stringify(stops) !== JSON.stringify(this._defaultStops(orig))) out.color_stops = stops;
     return out;
   }
 

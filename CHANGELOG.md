@@ -2,6 +2,16 @@
 
 Formato de versión: `AAAA.MM.V`.
 
+## 2026.12.2 — 2026-12-03
+- Corregido: al cambiar de entidad u horas ya no se muestran datos de la petición anterior.
+- Un sensor sin cambios en el periodo ya muestra gráfica y máx/mín.
+- Un fallo al pedir el histórico ya no borra la gráfica.
+- El editor ya no estropea los colores con nombre; en `color_stops` la tarjeta los rechaza con un aviso.
+- Los campos vacíos toman el valor por defecto, `color_stops: []` ya no falla y `refresh_minutes` tiene un mínimo de 1.
+- El punto actual coincide con el valor actual en series reducidas.
+- Los umbrales por defecto se convierten en sensores en °F.
+- Periodos de 96 h o más usan las estadísticas por hora (si el sensor las tiene).
+
 ## 2026.12.1 — 2026-12-03
 - Rendimiento: la tarjeta solo se redibuja si cambian sus entidades (temperatura, humedad, batería) o el idioma.
 - Corregida la versión mostrada en la consola.
