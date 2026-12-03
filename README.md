@@ -97,6 +97,7 @@ Código en `src/` (ficheros pequeños, un fichero por responsabilidad; todos los
 
 ```bash
 npm run build
+npm test
 ```
 
 | Fichero | Función |

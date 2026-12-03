@@ -1,14 +1,19 @@
 /**
  * Editor visual de la tarjeta (basado en ha-form).
- * Versión: 2026.11.6
+ * Versión: 2026.12.1
  */
 class TemperaturePanelCardEditor extends HTMLElement {
   setConfig(config) { this._config = config; this._draw(); }
   set hass(hass) { this._hass = hass; this._draw(); }
 
+  /** Umbrales que edita el formulario: todos los configurados o, si no hay, los de por defecto. */
+  _stops(config) {
+    return config.color_stops && config.color_stops.length ? config.color_stops : TPC_CONFIG.colorStops;
+  }
+
   /** Esquema del formulario (los colores van en una sección desplegable). */
   _schema() {
-    const stops = TPC_CONFIG.colorStops;
+    const stops = this._stops(this._config);
     const colorFields = [];
     stops.forEach((_, i) => {
       colorFields.push({ name: `temp_${i}`, selector: { number: { mode: 'box', step: 0.5 } } });
@@ -47,9 +52,7 @@ class TemperaturePanelCardEditor extends HTMLElement {
   /** Convierte la configuración (color_stops) a campos planos del formulario. */
   _toForm(config) {
     const data = { ...TPC_CONFIG.defaults, ...config };
-    const stops = config.color_stops || TPC_CONFIG.colorStops;
-    TPC_CONFIG.colorStops.forEach((_, i) => {
-      const s = stops[i] || TPC_CONFIG.colorStops[i];
+    this._stops(config).forEach((s, i) => {
       data[`temp_${i}`] = s.temp;
       const hex = ColorScale.toHex(s.color);
       data[`color_${i}`] = ColorScale._rgb(hex);
@@ -60,19 +63,24 @@ class TemperaturePanelCardEditor extends HTMLElement {
     return data;
   }
 
-  /** Convierte los campos planos del formulario de nuevo a color_stops. */
+  /** Convierte los campos planos del formulario de nuevo a configuración, sin añadir valores por defecto. */
   _fromForm(value) {
     const out = { ...value };
-    const stops = [];
-    TPC_CONFIG.colorStops.forEach((_, i) => {
-      if (out[`temp_${i}`] !== undefined && out[`color_${i}`]) {
-        stops.push({ temp: Number(out[`temp_${i}`]), color: ColorScale.toHex(out[`color_${i}`]) });
-      }
+    const orig = this._config;
+    // Un campo vaciado conserva el valor anterior para no perder el umbral
+    const stops = this._stops(orig).map((s, i) => {
+      const temp = out[`temp_${i}`];
+      const color = out[`color_${i}`];
       delete out[`temp_${i}`];
       delete out[`color_${i}`];
+      return {
+        temp: Number(temp === undefined || temp === null || temp === '' ? s.temp : temp),
+        color: ColorScale.toHex(color || s.color),
+      };
     });
-    out.color_stops = stops;
     ['humidity_color', 'battery_color'].forEach((k) => { if (out[k]) out[k] = ColorScale.toHex(out[k]); });
+    Object.entries(TPC_CONFIG.defaults).forEach(([k, v]) => { if (!(k in orig) && out[k] === v) delete out[k]; });
+    if (orig.color_stops || JSON.stringify(stops) !== JSON.stringify(TPC_CONFIG.colorStops)) out.color_stops = stops;
     return out;
   }
 

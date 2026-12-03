@@ -2,6 +2,14 @@
 
 Formato de versión: `AAAA.MM.V`.
 
+## 2026.12.1 — 2026-12-03
+- Rendimiento: la tarjeta solo se redibuja si cambian sus entidades (temperatura, humedad, batería) o el idioma.
+- Corregida la versión mostrada en la consola.
+- El editor visual respeta cualquier número de umbrales en `color_stops` y ya no guarda los valores por defecto.
+- `humidity_color` / `battery_color` admiten RGB `[r,g,b]` en YAML.
+- Los textos (nombre, unidades, estado) se escapan antes de insertarse en el HTML.
+- Prueba automática (`npm test`).
+
 ## 2026.11.6 — 2026-11-14
 - El relleno bajo la línea usa el degradado de color de la línea, más visible y con desvanecido hacia abajo (`area_opacity` 0.5 por defecto, `area_fade`).
 - Imágenes de la documentación regeneradas con el diseño actual.

@@ -1,11 +1,11 @@
 (() => {
 /**
  * Configuración central de la tarjeta (sin valores hardcodeados en el resto del código).
- * Versión: 2026.11.6
+ * Versión: 2026.12.1
  */
 const TPC_CONFIG = {
   // Versión de la tarjeta (formato AAAA.MM.V)
-  version: '2026.11.4',
+  version: '2026.12.1',
   // Nombre de los elementos personalizados
   cardTag: 'temperature-panel-card',
   editorTag: 'temperature-panel-card-editor',
@@ -307,9 +307,12 @@ const TPC_STYLES = `
   .msg { padding: 16px; color: var(--secondary-text-color); }
 `;
 
+/** Escapa texto antes de insertarlo en el HTML de la tarjeta. */
+const tpcEsc = (v) => String(v).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+
 /**
  * Tarjeta principal: lee configuración y estados, pide histórico y pinta el resultado.
- * Versión: 2026.11.6
+ * Versión: 2026.12.1
  */
 class TemperaturePanelCard extends HTMLElement {
   static getConfigElement() { return document.createElement(TPC_CONFIG.editorTag); }
@@ -342,9 +345,18 @@ class TemperaturePanelCard extends HTMLElement {
   }
 
   set hass(hass) {
+    const prev = this._hass;
     this._hass = hass;
     this._maybeFetch();
-    this._render();
+    // HA entrega un hass nuevo con cada cambio de cualquier entidad: solo se redibuja si afecta a esta tarjeta
+    if (this._needsRender(prev, hass)) this._render();
+  }
+
+  /** Indica si han cambiado el idioma o alguna de las entidades que muestra la tarjeta. */
+  _needsRender(prev, hass) {
+    if (!prev || prev.language !== hass.language) return true;
+    const c = this._config;
+    return !c || [c.entity, c.humidity, c.battery].some((id) => id && prev.states[id] !== hass.states[id]);
   }
 
   getCardSize() { return 2; }
@@ -378,13 +390,13 @@ class TemperaturePanelCard extends HTMLElement {
     const meta = [];
     const hum = c.humidity && h.states[c.humidity];
     if (c.show_humidity && hum && !isNaN(parseFloat(hum.state))) {
-      const st = c.meta_colors ? ` style="color:${c.humidity_color}"` : '';
-      meta.push(`<span><ha-icon icon="mdi:water-percent"${st}></ha-icon>${this._fmt(hum.state, 0)} ${hum.attributes.unit_of_measurement || '%'}</span>`);
+      const st = c.meta_colors ? ` style="color:${tpcEsc(ColorScale.toHex(c.humidity_color))}"` : '';
+      meta.push(`<span><ha-icon icon="mdi:water-percent"${st}></ha-icon>${this._fmt(hum.state, 0)} ${tpcEsc(hum.attributes.unit_of_measurement || '%')}</span>`);
     }
     const bat = c.battery && h.states[c.battery];
     if (c.show_battery && bat && !isNaN(parseFloat(bat.state))) {
       const low = parseFloat(bat.state) <= c.battery_low;
-      const st = c.meta_colors && !low ? ` style="color:${c.battery_color}"` : '';
+      const st = c.meta_colors && !low ? ` style="color:${tpcEsc(ColorScale.toHex(c.battery_color))}"` : '';
       meta.push(`<span class="${low ? 'low' : ''}"><ha-icon icon="mdi:${low ? 'battery-alert' : 'battery'}"${st}></ha-icon>${this._fmt(bat.state, 0)}%</span>`);
     }
     return meta;
@@ -396,7 +408,7 @@ class TemperaturePanelCard extends HTMLElement {
     if (!c || !h) return;
     const st = h.states[c.entity];
     if (!st) {
-      this.shadowRoot.innerHTML = `<style>${TPC_STYLES}</style><ha-card><div class="msg">${tpcT(h, 'no_entity')}: ${c.entity}</div></ha-card>`;
+      this.shadowRoot.innerHTML = `<style>${TPC_STYLES}</style><ha-card><div class="msg">${tpcT(h, 'no_entity')}: ${tpcEsc(c.entity)}</div></ha-card>`;
       return;
     }
     const cur = parseFloat(st.state);
@@ -427,11 +439,11 @@ class TemperaturePanelCard extends HTMLElement {
 
     this.shadowRoot.innerHTML = `<style>${TPC_STYLES}</style>
       <ha-card><div class="row${c.show_graph ? '' : ' nograph'}" style="--tpc-info-w:${c.info_width}px">
-        <div class="name">${name}</div>
+        <div class="name">${tpcEsc(name)}</div>
         <div class="info">
           ${off
-            ? `<div class="temp off" title="${stateTxt}">${stateTxt}</div>`
-            : `<div class="temp" style="color:${color}">${this._fmt(cur, c.decimals)}<small>${unit}</small></div>`}
+            ? `<div class="temp off" title="${tpcEsc(stateTxt)}">${tpcEsc(stateTxt)}</div>`
+            : `<div class="temp" style="color:${color}">${this._fmt(cur, c.decimals)}<small>${tpcEsc(unit)}</small></div>`}
           ${meta.length ? `<div class="meta">${meta.join('')}</div>` : ''}
           ${range.length ? `<div class="meta">${range.join('')}</div>` : ''}
         </div>${chart}
@@ -441,15 +453,20 @@ class TemperaturePanelCard extends HTMLElement {
 
 /**
  * Editor visual de la tarjeta (basado en ha-form).
- * Versión: 2026.11.6
+ * Versión: 2026.12.1
  */
 class TemperaturePanelCardEditor extends HTMLElement {
   setConfig(config) { this._config = config; this._draw(); }
   set hass(hass) { this._hass = hass; this._draw(); }
 
+  /** Umbrales que edita el formulario: todos los configurados o, si no hay, los de por defecto. */
+  _stops(config) {
+    return config.color_stops && config.color_stops.length ? config.color_stops : TPC_CONFIG.colorStops;
+  }
+
   /** Esquema del formulario (los colores van en una sección desplegable). */
   _schema() {
-    const stops = TPC_CONFIG.colorStops;
+    const stops = this._stops(this._config);
     const colorFields = [];
     stops.forEach((_, i) => {
       colorFields.push({ name: `temp_${i}`, selector: { number: { mode: 'box', step: 0.5 } } });
@@ -488,9 +505,7 @@ class TemperaturePanelCardEditor extends HTMLElement {
   /** Convierte la configuración (color_stops) a campos planos del formulario. */
   _toForm(config) {
     const data = { ...TPC_CONFIG.defaults, ...config };
-    const stops = config.color_stops || TPC_CONFIG.colorStops;
-    TPC_CONFIG.colorStops.forEach((_, i) => {
-      const s = stops[i] || TPC_CONFIG.colorStops[i];
+    this._stops(config).forEach((s, i) => {
       data[`temp_${i}`] = s.temp;
       const hex = ColorScale.toHex(s.color);
       data[`color_${i}`] = ColorScale._rgb(hex);
@@ -501,19 +516,24 @@ class TemperaturePanelCardEditor extends HTMLElement {
     return data;
   }
 
-  /** Convierte los campos planos del formulario de nuevo a color_stops. */
+  /** Convierte los campos planos del formulario de nuevo a configuración, sin añadir valores por defecto. */
   _fromForm(value) {
     const out = { ...value };
-    const stops = [];
-    TPC_CONFIG.colorStops.forEach((_, i) => {
-      if (out[`temp_${i}`] !== undefined && out[`color_${i}`]) {
-        stops.push({ temp: Number(out[`temp_${i}`]), color: ColorScale.toHex(out[`color_${i}`]) });
-      }
+    const orig = this._config;
+    // Un campo vaciado conserva el valor anterior para no perder el umbral
+    const stops = this._stops(orig).map((s, i) => {
+      const temp = out[`temp_${i}`];
+      const color = out[`color_${i}`];
       delete out[`temp_${i}`];
       delete out[`color_${i}`];
+      return {
+        temp: Number(temp === undefined || temp === null || temp === '' ? s.temp : temp),
+        color: ColorScale.toHex(color || s.color),
+      };
     });
-    out.color_stops = stops;
     ['humidity_color', 'battery_color'].forEach((k) => { if (out[k]) out[k] = ColorScale.toHex(out[k]); });
+    Object.entries(TPC_CONFIG.defaults).forEach(([k, v]) => { if (!(k in orig) && out[k] === v) delete out[k]; });
+    if (orig.color_stops || JSON.stringify(stops) !== JSON.stringify(TPC_CONFIG.colorStops)) out.color_stops = stops;
     return out;
   }
 

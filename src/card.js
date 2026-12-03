@@ -1,6 +1,9 @@
+/** Escapa texto antes de insertarlo en el HTML de la tarjeta. */
+const tpcEsc = (v) => String(v).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+
 /**
  * Tarjeta principal: lee configuración y estados, pide histórico y pinta el resultado.
- * Versión: 2026.11.6
+ * Versión: 2026.12.1
  */
 class TemperaturePanelCard extends HTMLElement {
   static getConfigElement() { return document.createElement(TPC_CONFIG.editorTag); }
@@ -33,9 +36,18 @@ class TemperaturePanelCard extends HTMLElement {
   }
 
   set hass(hass) {
+    const prev = this._hass;
     this._hass = hass;
     this._maybeFetch();
-    this._render();
+    // HA entrega un hass nuevo con cada cambio de cualquier entidad: solo se redibuja si afecta a esta tarjeta
+    if (this._needsRender(prev, hass)) this._render();
+  }
+
+  /** Indica si han cambiado el idioma o alguna de las entidades que muestra la tarjeta. */
+  _needsRender(prev, hass) {
+    if (!prev || prev.language !== hass.language) return true;
+    const c = this._config;
+    return !c || [c.entity, c.humidity, c.battery].some((id) => id && prev.states[id] !== hass.states[id]);
   }
 
   getCardSize() { return 2; }
@@ -69,13 +81,13 @@ class TemperaturePanelCard extends HTMLElement {
     const meta = [];
     const hum = c.humidity && h.states[c.humidity];
     if (c.show_humidity && hum && !isNaN(parseFloat(hum.state))) {
-      const st = c.meta_colors ? ` style="color:${c.humidity_color}"` : '';
-      meta.push(`<span><ha-icon icon="mdi:water-percent"${st}></ha-icon>${this._fmt(hum.state, 0)} ${hum.attributes.unit_of_measurement || '%'}</span>`);
+      const st = c.meta_colors ? ` style="color:${tpcEsc(ColorScale.toHex(c.humidity_color))}"` : '';
+      meta.push(`<span><ha-icon icon="mdi:water-percent"${st}></ha-icon>${this._fmt(hum.state, 0)} ${tpcEsc(hum.attributes.unit_of_measurement || '%')}</span>`);
     }
     const bat = c.battery && h.states[c.battery];
     if (c.show_battery && bat && !isNaN(parseFloat(bat.state))) {
       const low = parseFloat(bat.state) <= c.battery_low;
-      const st = c.meta_colors && !low ? ` style="color:${c.battery_color}"` : '';
+      const st = c.meta_colors && !low ? ` style="color:${tpcEsc(ColorScale.toHex(c.battery_color))}"` : '';
       meta.push(`<span class="${low ? 'low' : ''}"><ha-icon icon="mdi:${low ? 'battery-alert' : 'battery'}"${st}></ha-icon>${this._fmt(bat.state, 0)}%</span>`);
     }
     return meta;
@@ -87,7 +99,7 @@ class TemperaturePanelCard extends HTMLElement {
     if (!c || !h) return;
     const st = h.states[c.entity];
     if (!st) {
-      this.shadowRoot.innerHTML = `<style>${TPC_STYLES}</style><ha-card><div class="msg">${tpcT(h, 'no_entity')}: ${c.entity}</div></ha-card>`;
+      this.shadowRoot.innerHTML = `<style>${TPC_STYLES}</style><ha-card><div class="msg">${tpcT(h, 'no_entity')}: ${tpcEsc(c.entity)}</div></ha-card>`;
       return;
     }
     const cur = parseFloat(st.state);
@@ -118,11 +130,11 @@ class TemperaturePanelCard extends HTMLElement {
 
     this.shadowRoot.innerHTML = `<style>${TPC_STYLES}</style>
       <ha-card><div class="row${c.show_graph ? '' : ' nograph'}" style="--tpc-info-w:${c.info_width}px">
-        <div class="name">${name}</div>
+        <div class="name">${tpcEsc(name)}</div>
         <div class="info">
           ${off
-            ? `<div class="temp off" title="${stateTxt}">${stateTxt}</div>`
-            : `<div class="temp" style="color:${color}">${this._fmt(cur, c.decimals)}<small>${unit}</small></div>`}
+            ? `<div class="temp off" title="${tpcEsc(stateTxt)}">${tpcEsc(stateTxt)}</div>`
+            : `<div class="temp" style="color:${color}">${this._fmt(cur, c.decimals)}<small>${tpcEsc(unit)}</small></div>`}
           ${meta.length ? `<div class="meta">${meta.join('')}</div>` : ''}
           ${range.length ? `<div class="meta">${range.join('')}</div>` : ''}
         </div>${chart}
