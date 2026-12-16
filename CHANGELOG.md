@@ -2,6 +2,14 @@
 
 Formato de versión: `AAAA.MM.V`.
 
+## 2026.12.3 — 2026-12-16
+- Corregido: entre 96 y 119 horas la gráfica salía aplastada si había picos.
+- Las opciones numéricas no válidas toman el valor por defecto (antes podían insertar HTML o impedir que se pintara la tarjeta); `decimals` se limita a 0-3.
+- Si falla la petición del histórico, se reintenta al minuto y se avisa en la consola.
+- Ya no se muestra «-0,0».
+- Documentado que máx/mín requiere `show_graph`.
+- Eliminada la lectura de formatos de histórico que Home Assistant no envía.
+
 ## 2026.12.2 — 2026-12-03
 - Corregido: al cambiar de entidad u horas ya no se muestran datos de la petición anterior.
 - Un sensor sin cambios en el periodo ya muestra gráfica y máx/mín.

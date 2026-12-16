@@ -55,11 +55,11 @@ cards:
 | `humidity` | — | Sensor de humedad |
 | `battery` | — | Sensor de batería |
 | `hours` | `24` | Horas de histórico de la gráfica; desde 96 se usan estadísticas por hora si el sensor las tiene |
-| `decimals` | `1` | Decimales de la temperatura |
+| `decimals` | `1` | Decimales de la temperatura (0 a 3) |
 | `graph_height` | `70` | Alto mínimo de la gráfica (px); se estira hasta el borde inferior |
 | `info_width` | `110` | Ancho de la columna temperatura/datos (px); fija el inicio de la gráfica |
 | `refresh_minutes` | `10` | Cada cuántos minutos se recarga el histórico (mínimo 1) |
-| `show_graph` / `show_minmax` / `show_humidity` / `show_battery` / `show_current_dot` | `true` | Mostrar/ocultar elementos |
+| `show_graph` / `show_minmax` / `show_humidity` / `show_battery` / `show_current_dot` | `true` | Mostrar/ocultar elementos; máx/mín requiere `show_graph` |
 | `meta_colors` | `true` | Colorea los iconos de humedad y batería |
 | `humidity_color` / `battery_color` | `#38bdf8` / `#22c55e` | Colores de esos iconos (hex o RGB); la batería baja siempre va en rojo |
 | `battery_low` | `20` | % bajo el cual la batería se marca en rojo |

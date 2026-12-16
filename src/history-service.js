@@ -1,6 +1,6 @@
 /**
  * Servicio de histórico: consulta la API WebSocket de HA y cachea los resultados.
- * Versión: 2026.12.2
+ * Versión: 2026.12.3
  */
 class HistoryService {
   constructor() {
@@ -60,11 +60,8 @@ class HistoryService {
     const rows = (res && res[entityId]) || [];
     const points = [];
     for (const r of rows) {
-      const v = parseFloat(r.s !== undefined ? r.s : r.state);
-      const raw = r.lu !== undefined ? r.lu : (r.lc !== undefined ? r.lc : r.last_updated);
-      // lu/lc vienen en segundos (epoch); last_updated en ISO
-      const t = typeof raw === 'number' ? raw * 1000 : Date.parse(raw);
-      if (!isNaN(v) && !isNaN(t)) points.push({ t, v });
+      const v = parseFloat(r.s);
+      if (!isNaN(v)) points.push({ t: r.lu * 1000, v }); // lu viene en segundos (epoch)
     }
     return points;
   }

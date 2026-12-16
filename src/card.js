@@ -3,7 +3,7 @@ const tpcEsc = (v) => String(v).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0
 
 /**
  * Tarjeta principal: lee configuración y estados, pide histórico y pinta el resultado.
- * Versión: 2026.12.2
+ * Versión: 2026.12.3
  */
 class TemperaturePanelCard extends HTMLElement {
   static getConfigElement() { return document.createElement(TPC_CONFIG.editorTag); }
@@ -21,7 +21,7 @@ class TemperaturePanelCard extends HTMLElement {
     this._history = new HistoryService();
     this._points = null;
     this._loading = false;
-    this._lastFetch = 0;
+    this._nextFetch = 0; // momento (ms) a partir del cual se vuelve a pedir el histórico
     this._uid = Math.random().toString(36).slice(2, 8);
   }
 
@@ -34,10 +34,17 @@ class TemperaturePanelCard extends HTMLElement {
     const bad = stops && stops.find((s) => !ColorScale.isHex(s.color));
     if (bad) throw new Error(`${tpcT(this._hass, 'bad_color')}: ${bad.color}`);
     this._config = { ...TPC_CONFIG.defaults, ...set };
-    this._config.refresh_minutes = Math.max(TPC_CONFIG.minRefreshMinutes, Number(this._config.refresh_minutes) || 0);
+    // Las opciones numéricas acaban en el HTML: lo que no sea un número toma el valor por defecto
+    for (const [k, def] of Object.entries(TPC_CONFIG.defaults)) {
+      if (typeof def !== 'number') continue;
+      const n = Number(this._config[k]);
+      this._config[k] = Number.isFinite(n) ? n : def;
+    }
+    this._config.refresh_minutes = Math.max(TPC_CONFIG.minRefreshMinutes, this._config.refresh_minutes);
+    this._config.decimals = Math.min(TPC_CONFIG.maxDecimals, Math.max(0, this._config.decimals));
     this._stops = stops;
     this._points = null;
-    this._lastFetch = 0;
+    this._nextFetch = 0;
     this._render();
   }
 
@@ -62,26 +69,30 @@ class TemperaturePanelCard extends HTMLElement {
   async _maybeFetch() {
     const c = this._config;
     if (!c || !c.show_graph || this._loading) return;
-    if (this._points && Date.now() - this._lastFetch < c.refresh_minutes * 60000) return;
+    if (this._points && Date.now() < this._nextFetch) return;
     this._loading = true;
     let points;
+    let wait = c.refresh_minutes;
     try {
       points = await this._history.get(this._hass, c.entity, c.hours, c.refresh_minutes);
     } catch (e) {
       points = this._points || []; // un fallo no borra los datos que ya había
+      wait = TPC_CONFIG.minRefreshMinutes;
+      console.warn(`${TPC_CONFIG.cardTag}: no se pudo leer el histórico de ${c.entity}`, e);
     }
     this._loading = false;
     // La configuración cambió mientras se esperaba: la respuesta ya no vale
     if (c !== this._config) return this._maybeFetch();
     this._points = points;
-    this._lastFetch = Date.now();
+    this._nextFetch = Date.now() + wait * 60000;
     this._render();
   }
 
   /** Formatea un número con los decimales y el idioma de HA. */
   _fmt(v, dec) {
     const lang = (this._hass && this._hass.language) || 'es';
-    return Number(v).toLocaleString(lang, { minimumFractionDigits: dec, maximumFractionDigits: dec });
+    // toFixed + 0: evita mostrar «-0,0»
+    return (Number(Number(v).toFixed(dec)) + 0).toLocaleString(lang, { minimumFractionDigits: dec, maximumFractionDigits: dec });
   }
 
   /** Construye los datos secundarios: humedad, batería. */

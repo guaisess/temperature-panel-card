@@ -1,6 +1,6 @@
 /**
  * Genera el SVG de la gráfica con degradado vertical según la temperatura.
- * Versión: 2026.11.6
+ * Versión: 2026.12.3
  */
 class SparklineChart {
   /**
@@ -23,7 +23,8 @@ class SparklineChart {
     const H = C.viewHeight;
     const pad = C.paddingY;
     const pts = Stats.downsample(points, C.maxPoints);
-    let { min, max } = Stats.minMax(pts);
+    // Solo los valores dibujados: los extremos por hora de las estadísticas aplastarían la línea
+    let { min, max } = Stats.minMax(pts.map(({ v }) => ({ v })));
     if (max - min < C.minSpan) {
       const m = (max + min) / 2;
       min = m - C.minSpan / 2;

@@ -1,5 +1,5 @@
 // Pruebas de la tarjeta (sobre el dist compilado, con HTMLElement simulado).
-// Versión: 2026.12.2
+// Versión: 2026.12.3
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -105,17 +105,17 @@ test('un solo punto pinta gráfica y un fallo posterior no la borra', async () =
   const card = await montar({}, callWS);
   assert.match(card.shadowRoot.innerHTML, /<svg/);
   falla = true;
-  card._lastFetch = 0;
+  card._nextFetch = 0;
   card._history._cache.clear();
   card.hass = card._hass;
   await espera();
   assert.match(card.shadowRoot.innerHTML, /<svg/);
 });
 
-test('lee formatos alternativos y filtra estados no numéricos', async () => {
-  const rows = [{ state: '1', last_updated: '2026-01-01T00:00:00Z' }, { s: 'unavailable', lu: 5 }, { s: '2', lc: 10 }];
+test('convierte las fechas a milisegundos y filtra estados no numéricos', async () => {
+  const rows = [{ s: '1', lu: 1 }, { s: 'unavailable', lu: 5 }, { s: '2', lu: 10 }];
   const card = await montar({}, async () => ({ 'sensor.a': rows }));
-  assert.deepEqual(card._points, [{ t: Date.parse('2026-01-01T00:00:00Z'), v: 1 }, { t: 10000, v: 2 }]);
+  assert.deepEqual(card._points, [{ t: 1000, v: 1 }, { t: 10000, v: 2 }]);
 });
 
 test('periodos largos usan estadísticas y, si no hay, el histórico', async () => {
@@ -166,4 +166,42 @@ test('sensores en °F: umbrales por defecto convertidos, también en el editor',
   editor._hass = { states: f };
   assert.equal(editor._toForm(editor._config).temp_2, 68);
   assert.deepEqual(editor._fromForm(editor._toForm(editor._config)), { entity: 'sensor.a' });
+});
+
+test('un pico horario no aplasta la línea en periodos con pocas estadísticas', async () => {
+  const rows = Array.from({ length: 110 }, (_, i) => ({ start: i * 3600000, end: (i + 1) * 3600000, mean: 20 + 2 * Math.sin(i / 4), min: 19, max: i === 50 ? 45 : 21 }));
+  const card = await montar({ hours: 110 }, async () => ({ 'sensor.a': rows }));
+  const linea = /<path d="(M[^"]*)" fill="none"/.exec(card.shadowRoot.innerHTML)[1];
+  const alturas = [...linea.matchAll(/,([\d.]+)/g)].map((m) => Number(m[1]));
+  assert.ok(Math.max(...alturas) - Math.min(...alturas) > 80);
+  assert.match(card.shadowRoot.innerHTML, /45,0°/);
+});
+
+test('opciones numéricas no válidas: ni HTML ajeno ni errores', async () => {
+  const malo = '1"><img src=x>';
+  const filas = async () => ({ 'sensor.a': [fila('19', 60)] });
+  const card = await montar({ info_width: malo, graph_height: malo, area_opacity: malo, line_width: malo, decimals: malo }, filas);
+  assert.match(card.shadowRoot.innerHTML, /<svg/);
+  assert.doesNotMatch(card.shadowRoot.innerHTML, /<img/);
+  assert.match((await montar({ decimals: -1 }, filas)).shadowRoot.innerHTML, />20<small>/);
+  assert.match((await montar({ decimals: 200 }, filas)).shadowRoot.innerHTML, />20,000<small>/);
+});
+
+test('tras un fallo reintenta al minuto; tras un acierto espera refresh_minutes', async (t) => {
+  const avisos = t.mock.method(console, 'warn', () => {});
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  let n = 0;
+  const card = await montar({}, async () => { n++; if (n === 1) throw new Error('arranque'); return { 'sensor.a': [fila('19', 60)] }; });
+  /** Avanza el reloj, entrega un hass y devuelve las peticiones hechas hasta ahora. */
+  const avanzar = async (segundos) => { t.mock.timers.tick(segundos * 1000); card.hass = { ...card._hass }; await espera(); return n; };
+  assert.equal(avisos.mock.callCount(), 1);
+  assert.equal(await avanzar(59), 1);
+  assert.equal(await avanzar(2), 2);
+  assert.equal(await avanzar(9 * 60), 2);
+  assert.equal(await avanzar(61), 3);
+});
+
+test('no muestra -0,0', async () => {
+  const card = await montar({ show_graph: false }, null, estados('-0.04'));
+  assert.match(card.shadowRoot.innerHTML, />0,0<small>/);
 });
