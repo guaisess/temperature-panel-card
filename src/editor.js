@@ -1,8 +1,11 @@
 /**
  * Editor visual de la tarjeta (basado en ha-form).
- * Versión: 2026.12.3
+ * Versión: 2026.12.4
  */
 class TemperaturePanelCardEditor extends HTMLElement {
+  /** Umbrales cuyo campo de temperatura está vacío en pantalla: índice -> temperatura que conserva la configuración. */
+  _emptyTemps = new Map();
+
   setConfig(config) { this._config = config; this._draw(); }
   set hass(hass) { this._hass = hass; this._draw(); }
 
@@ -59,7 +62,8 @@ class TemperaturePanelCardEditor extends HTMLElement {
   _toForm(config) {
     const data = { ...TPC_CONFIG.defaults, ...config };
     this._stops(config).forEach((s, i) => {
-      data[`temp_${i}`] = s.temp;
+      // Si el usuario lo ha vaciado, sigue vacío: rellenarlo mezclaría el valor anterior con lo que escribe
+      data[`temp_${i}`] = this._emptyTemps.get(i) === s.temp ? undefined : s.temp;
       data[`color_${i}`] = this._toPicker(s.color);
     });
     data.humidity_color = this._toPicker(data.humidity_color);
@@ -77,16 +81,17 @@ class TemperaturePanelCardEditor extends HTMLElement {
   _fromForm(value) {
     const out = { ...value };
     const orig = this._config;
-    // Un campo vaciado conserva el valor anterior para no perder el umbral
+    // Un campo vaciado conserva el valor anterior en la configuración para no perder el umbral
     const stops = this._stops(orig).map((s, i) => {
-      const temp = out[`temp_${i}`];
+      const typed = out[`temp_${i}`];
+      const empty = typed === undefined || typed === null || typed === '';
+      const temp = Number(empty ? s.temp : typed);
+      if (empty) this._emptyTemps.set(i, temp);
+      else this._emptyTemps.delete(i);
       const color = out[`color_${i}`];
       delete out[`temp_${i}`];
       delete out[`color_${i}`];
-      return {
-        temp: Number(temp === undefined || temp === null || temp === '' ? s.temp : temp),
-        color: ColorScale.toHex(color || s.color),
-      };
+      return { temp, color: ColorScale.toHex(color || s.color) };
     });
     ['humidity_color', 'battery_color'].forEach((k) => {
       if (out[k]) out[k] = ColorScale.toHex(out[k]);

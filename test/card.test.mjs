@@ -1,5 +1,5 @@
 // Pruebas de la tarjeta (sobre el dist compilado, con HTMLElement simulado).
-// Versión: 2026.12.3
+// Versión: 2026.12.4
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -60,6 +60,26 @@ test('el editor conserva los umbrales y no añade valores por defecto', () => {
   assert.deepEqual(ida({ entity: 'sensor.t' }), { entity: 'sensor.t' });
   assert.deepEqual(ida({ entity: 'sensor.t', hours: 24 }, { decimals: 2 }), { entity: 'sensor.t', hours: 24, decimals: 2 });
   assert.equal(ida({ entity: 'sensor.t' }, { temp_0: 5 }).color_stops[0].temp, 5);
+});
+
+test('un umbral vaciado sigue vacío en el formulario y conserva su valor en la configuración', () => {
+  const editor = new registro['temperature-panel-card-editor']();
+  /** Simula a HA: el cambio del formulario vuelve al editor como configuración. */
+  const cambiar = (cambios) => { editor._config = editor._fromForm({ ...editor._toForm(editor._config), ...cambios }); };
+  const temps = () => editor._config.color_stops.map((s) => s.temp);
+  editor._config = { entity: 'sensor.t', color_stops: [{ temp: 10, color: '#0000ff' }, { temp: 20, color: '#ff0000' }] };
+  cambiar({ temp_1: undefined });
+  assert.equal(editor._toForm(editor._config).temp_1, undefined);
+  cambiar({ name: 'x' });
+  assert.equal(editor._toForm(editor._config).temp_1, undefined);
+  assert.deepEqual(temps(), [10, 20]);
+  cambiar({ temp_1: 21.5 });
+  assert.equal(editor._toForm(editor._config).temp_1, 21.5);
+  assert.deepEqual(temps(), [10, 21.5]);
+  // Si el umbral cambia por otra vía (p. ej. en YAML), se muestra el valor nuevo
+  cambiar({ temp_1: '' });
+  editor._config = { ...editor._config, color_stops: [{ temp: 10, color: '#0000ff' }, { temp: 25, color: '#ff0000' }] };
+  assert.equal(editor._toForm(editor._config).temp_1, 25);
 });
 
 test('colores RGB desde YAML y textos escapados', () => {

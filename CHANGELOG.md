@@ -2,6 +2,9 @@
 
 Formato de versión: `AAAA.MM.V`.
 
+## 2026.12.4 — 2026-12-16
+- Corregido en el editor: al vaciar la temperatura de un umbral ya no reaparece el valor anterior mientras se escribe el nuevo.
+
 ## 2026.12.3 — 2026-12-16
 - Corregido: entre 96 y 119 horas la gráfica salía aplastada si había picos.
 - Las opciones numéricas no válidas toman el valor por defecto (antes podían insertar HTML o impedir que se pintara la tarjeta); `decimals` se limita a 0-3.
